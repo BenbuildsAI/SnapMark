@@ -8,8 +8,6 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
-    QDialogButtonBox,
     QCheckBox,
     QColorDialog,
     QFileDialog,
@@ -178,39 +176,50 @@ def polygon_path(points):
 
 
 class ColorWheel(QWidget):
-    def __init__(self, color):
+    """A permanently bright hue/saturation wheel; brightness affects the chosen color only."""
+    def __init__(self):
         super().__init__()
-        self.setFixedSize(240, 240)
-        self.hue = max(0, color.hsvHueF())
-        self.saturation = color.hsvSaturationF()
-        self.value = color.valueF()
-        self.changed = lambda: None
+        self.setFixedSize(220, 220)
+        self.hue, self.saturation, self.value = 0.0, 0.0, 1.0
         self.started = lambda: None
-        self.wheel = QImage(240, 240, QImage.Format.Format_ARGB32)
-        self.wheel.fill(Qt.GlobalColor.transparent)
-        for y in range(240):
-            for x in range(240):
-                dx, dy = x - 120, y - 120
-                saturation = math.hypot(dx, dy) / 116
-                if saturation <= 1:
-                    hue = (math.atan2(dy, dx) / (2 * math.pi)) % 1
-                    self.wheel.setPixelColor(x, y, QColor.fromHsvF(hue, saturation, 1))
+        self.changed = lambda: None
+        self.image = QImage(220, 220, QImage.Format.Format_ARGB32)
+        self.image.fill(Qt.GlobalColor.transparent)
+        for y in range(220):
+            for x in range(220):
+                dx, dy = x - 109.5, y - 109.5
+                radius = math.hypot(dx, dy)
+                if radius <= 106:
+                    color = QColor.fromHsvF((math.atan2(dy, dx) / (2 * math.pi)) % 1, min(1, radius / 105), 1)
+                    color.setAlphaF(min(1, max(0, 106 - radius)))
+                    self.image.setPixelColor(x, y, color)
 
     def color(self):
         return QColor.fromHsvF(self.hue, self.saturation, self.value)
 
+    def set_color(self, color):
+        if color.hsvHueF() >= 0:
+            self.hue = color.hsvHueF()
+        self.saturation, self.value = color.hsvSaturationF(), color.valueF()
+        self.update()
+
     def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.scale(self.width() / 240, self.height() / 240)
-        painter.drawImage(0, 0, self.wheel)
-        a = self.hue * 2 * math.pi
-        point = QPointF(120 + math.cos(a) * self.saturation * 116,
-                        120 + math.sin(a) * self.saturation * 116)
-        painter.setPen(QPen(QColor("#101116"), 5))
-        painter.drawEllipse(point, 6, 6)
-        painter.setPen(QPen(QColor("white"), 2))
-        painter.drawEllipse(point, 6, 6)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.drawImage(0, 0, self.image)
+        angle = self.hue * math.pi * 2
+        point = QPointF(109.5 + math.cos(angle) * self.saturation * 105, 109.5 + math.sin(angle) * self.saturation * 105)
+        p.setPen(QPen(QColor("#101116"), 5))
+        p.drawEllipse(point, 6, 6)
+        p.setPen(QPen(QColor("white"), 2))
+        p.drawEllipse(point, 6, 6)
+
+    def pick(self, point):
+        dx, dy = point.x() - 109.5, point.y() - 109.5
+        self.hue = (math.atan2(dy, dx) / (2 * math.pi)) % 1
+        self.saturation = min(1, math.hypot(dx, dy) / 105)
+        self.update()
+        self.changed()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -220,46 +229,6 @@ class ColorWheel(QWidget):
     def mouseMoveEvent(self, event):
         if event.buttons() & Qt.MouseButton.LeftButton:
             self.pick(event.position())
-
-    def pick(self, point):
-        dx, dy = point.x() * 240 / self.width() - 120, point.y() * 240 / self.height() - 120
-        self.hue = (math.atan2(dy, dx) / (2 * math.pi)) % 1
-        self.saturation = min(1, math.hypot(dx, dy) / 116)
-        self.update()
-        self.changed()
-
-
-def choose_wheel_color(initial, parent, title):
-    dialog = QDialog(parent)
-    dialog.setWindowTitle(title)
-    layout = QVBoxLayout(dialog)
-    wheel = ColorWheel(initial)
-    layout.addWidget(wheel, alignment=Qt.AlignmentFlag.AlignCenter)
-    layout.addWidget(QLabel("Brightness"))
-    brightness = QSlider(Qt.Orientation.Horizontal)
-    brightness.setRange(0, 100)
-    brightness.setValue(round(wheel.value * 100))
-    layout.addWidget(brightness)
-    preview = QLabel()
-    preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    preview.setMinimumHeight(36)
-    layout.addWidget(preview)
-    def update_preview():
-        color = wheel.color()
-        preview.setText(color.name().upper())
-        ink = "#101116" if color.lightnessF() > .5 else "white"
-        preview.setStyleSheet(f"background: {color.name()}; color: {ink}; border-radius: 6px;")
-    def set_brightness(value):
-        wheel.value = value / 100
-        update_preview()
-    wheel.changed = update_preview
-    brightness.valueChanged.connect(set_brightness)
-    update_preview()
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
-    return wheel.color() if dialog.exec() == QDialog.DialogCode.Accepted else QColor()
 
 
 class Canvas(QWidget):
@@ -483,8 +452,8 @@ class Canvas(QWidget):
 
             hit = distance(point, closest) <= threshold
             if line.get("kind") == "circle":
-                radius_distance = distance(point, QPointF(line["x"], line["y"]))
-                hit = abs(radius_distance - line["length"] / 2) <= threshold or (bool(line.get("fill")) and radius_distance <= line["length"] / 2)
+                d = distance(point, QPointF(line["x"], line["y"]))
+                hit = abs(d - line["length"] / 2) <= threshold or (bool(line.get("fill")) and d <= line["length"] / 2)
             if hit:
                 editor.selected = line["id"]
                 editor.remember()
@@ -593,8 +562,8 @@ class SnapMark(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("SnapMark")
-        self.resize(1160, 800)
-        self.setMinimumSize(960, 720)
+        self.resize(1160, 820)
+        self.setMinimumSize(940, 720)
 
         self.lines = []
         self.fills = {}
@@ -623,21 +592,13 @@ class SnapMark(QMainWindow):
         root.setContentsMargins(24, 18, 24, 18)
         root.setSpacing(18)
         header = QHBoxLayout()
-        brand = QLabel("S")
-        brand.setObjectName("brand")
-        brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        brand.setFixedSize(38, 38)
-        header.addWidget(brand)
         title = QLabel("SnapMark")
         title.setObjectName("title")
         header.addWidget(title)
-        subtitle = QLabel("Your lines. Your logo.")
-        subtitle.setObjectName("muted")
-        header.addWidget(subtitle)
+        header.addWidget(QLabel("Build your mark, line by line."))
         header.addStretch()
-        self.button(header, "Open Project", self.open_project)
-        self.button(header, "Save Project", self.save_project)
-        self.button(header, "Undo", self.undo)
+        self.button(header, "Open project", self.open_project)
+        self.button(header, "Save project", self.save_project)
         export = self.button(header, "Export PNG", self.export_png)
         export.setObjectName("primary")
         root.addLayout(header)
@@ -649,15 +610,14 @@ class SnapMark(QMainWindow):
         layout.addLayout(left, 1)
 
         tools = QHBoxLayout()
-        left.setSpacing(10)
         left.addLayout(tools)
 
         for title, action in [
             ("Add line", self.add_line),
-            ("Add circle", self.add_circle),
+            ("Circle", self.add_circle),
             ("Draw line", self.draw_mode),
             ("Duplicate", self.duplicate),
-            ("Delete", self.delete_line),
+            ("Delete line", self.delete_line),
         ]:
             self.button(tools, title, action)
 
@@ -675,7 +635,6 @@ class SnapMark(QMainWindow):
 
         self.status = QLabel("Add a line or draw one.")
         self.status.setWordWrap(True)
-        self.status.setObjectName("muted")
         self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left.addWidget(self.status)
 
@@ -683,7 +642,7 @@ class SnapMark(QMainWindow):
         side_widget.setFixedWidth(310)
         side_widget.setObjectName("panel")
         side = QVBoxLayout(side_widget)
-        side.setContentsMargins(16, 16, 16, 16)
+        side.setContentsMargins(14, 14, 14, 14)
         side.setSpacing(10)
         layout.addWidget(side_widget)
 
@@ -691,13 +650,10 @@ class SnapMark(QMainWindow):
         side.addWidget(tabs, 1)
         layers_tab = QWidget()
         layers_layout = QVBoxLayout(layers_tab)
-        section = QLabel("Layers")
-        section.setObjectName("section")
-        layers_layout.addWidget(section)
+        layers_layout.addWidget(QLabel("Layers — top is front"))
 
         self.layer_list = QListWidget()
         self.layer_list.setMinimumHeight(180)
-        self.layer_list.setSpacing(3)
         self.layer_list.itemClicked.connect(self.select_layer)
         layers_layout.addWidget(self.layer_list)
 
@@ -718,31 +674,35 @@ class SnapMark(QMainWindow):
 
         color_tab = QWidget()
         color_layout = QVBoxLayout(color_tab)
-        color_layout.setSpacing(14)
         tabs.addTab(color_tab, "Color")
 
-        self.wheel_fill = QCheckBox("Choose paint / fill color")
+        self.wheel_fill = QCheckBox("Paint / fill color")
         self.wheel_fill.toggled.connect(lambda _: self.refresh())
         color_layout.addWidget(self.wheel_fill)
-        self.color_wheel = ColorWheel(QColor("#242738"))
-        self.color_wheel.setFixedSize(240, 240)
-        self.color_wheel.started = self.remember
-        self.color_wheel.changed = self.apply_inline_color
-        color_layout.addWidget(self.color_wheel, alignment=Qt.AlignmentFlag.AlignCenter)
+        self.wheel = ColorWheel()
+        self.wheel.started = self.remember
+        self.wheel.changed = self.apply_wheel
+        color_layout.addWidget(self.wheel, alignment=Qt.AlignmentFlag.AlignCenter)
         color_layout.addWidget(QLabel("Brightness"))
         self.brightness = QSlider(Qt.Orientation.Horizontal)
         self.brightness.setRange(0, 100)
         self.brightness.sliderPressed.connect(self.remember)
-        self.brightness.valueChanged.connect(self.inline_brightness)
+        self.brightness.valueChanged.connect(self.set_brightness)
         color_layout.addWidget(self.brightness)
+        self.hex_color = QLineEdit()
+        self.hex_color.setPlaceholderText("#RRGGBB")
+        self.hex_color.setAccessibleName("Hex color")
+        self.hex_color.editingFinished.connect(self.apply_hex)
+        color_layout.addWidget(self.hex_color)
         self.fill_button = QLabel()
+        self.fill_button.setFixedHeight(24)
         color_layout.addWidget(self.fill_button)
         self.button(color_layout, "Save color", self.save_color)
 
         color_layout.addWidget(QLabel("Saved colors — click to apply"))
 
         self.palette = QListWidget()
-        self.palette.setMaximumHeight(60)
+        self.palette.setMaximumHeight(90)
         self.palette.itemClicked.connect(self.apply_saved_color)
         color_layout.addWidget(self.palette)
         color_layout.addStretch()
@@ -798,39 +758,30 @@ class SnapMark(QMainWindow):
         canvas_layout.addWidget(self.transparent_checkbox)
         canvas_layout.addStretch()
 
+        self.button(side, "Undo", self.undo)
+
+
         self.setStyleSheet("""
-            QWidget { color: #f5f5f7; font-family: Helvetica, Arial;
-                      font-size: 13px; }
-            QMainWindow, QWidget#app { background: #101116; }
-            QWidget#panel { background: #191a21; border: 1px solid #303139; border-radius: 12px; }
-            QLabel { background: transparent; }
-            QLabel#title { font-size: 23px; font-weight: bold; }
-            QLabel#brand { background: #c2ff62; color: #152007; border-radius: 10px;
-                           font-size: 26px; font-weight: bold; }
-            QLabel#muted { color: #a3a5b1; }
-            QLabel#section { font-size: 16px; font-weight: bold; }
-            QPushButton { background: #23242d; border: 1px solid #3a3b46;
-                          border-radius: 7px; padding: 8px 10px; }
-            QPushButton:hover { background: #343640; border-color: #777b88; }
-            QPushButton:pressed, QPushButton:checked { background: #344325; border-color: #c2ff62; color: #c2ff62; }
-            QPushButton#primary { background: #c2ff62; color: #152007; border: none; font-weight: bold; }
-            QPushButton#primary:hover { background: #d4ff93; }
-            QPushButton:disabled { color: #686a77; border-color: #303139; }
-            QLineEdit, QSpinBox { background: #101116; border: 1px solid #3a3b46;
-                                border-radius: 6px; padding: 7px; selection-background-color: #47652b; }
-            QLineEdit:focus, QSpinBox:focus { border-color: #c2ff62; }
-            QListWidget { background: #101116; border: 1px solid #303139; border-radius: 7px; padding: 4px; }
-            QListWidget::item { padding: 7px; border-radius: 4px; }
-            QListWidget::item:selected { background: #344325; color: #c2ff62; }
-            QTabWidget::pane { border: 0; background: #191a21; }
-            QTabBar::tab { background: #101116; color: #a3a5b1; padding: 9px 10px; margin-bottom: 8px; }
-            QTabBar::tab:selected { background: #343640; color: white; border-bottom: 2px solid #c2ff62; }
-            QSlider::groove:horizontal { height: 6px; background: #343640; border-radius: 3px; }
-            QSlider::sub-page:horizontal { background: #c2ff62; border-radius: 3px; }
-            QSlider::handle:horizontal { background: #c2ff62; width: 16px; margin: -5px 0; border-radius: 8px; }
-            QCheckBox { spacing: 8px; padding: 6px 0; }
-            QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #737684; border-radius: 4px; }
-            QCheckBox::indicator:checked { background: #c2ff62; border-color: #c2ff62; }
+            QWidget { color:#f5f5f7; font-family:Helvetica,Arial; font-size:14px; }
+            QMainWindow, QWidget#app { background:#101116; }
+            QWidget#panel { background:#191a21; border:1px solid #343640; border-radius:12px; }
+            QLabel { background:transparent; }
+            QLabel#title { font-size:24px; font-weight:bold; color:#c2ff62; }
+            QPushButton { background:#23242d; border:1px solid #3a3b46; border-radius:7px; padding:9px; }
+            QPushButton:hover { background:#343640; border-color:#777b88; }
+            QPushButton:checked { color:#c2ff62; border-color:#c2ff62; }
+            QPushButton#primary { background:#c2ff62; color:#152007; border:0; font-weight:bold; }
+            QPushButton:disabled { color:#777986; }
+            QLineEdit, QSpinBox, QListWidget { background:#101116; border:1px solid #343640; border-radius:6px; padding:6px; }
+            QListWidget::item { padding:7px; }
+            QListWidget::item:selected { background:#344325; color:#c2ff62; }
+            QTabWidget::pane { border:0; }
+            QTabBar::tab { background:#101116; padding:8px 10px; margin-bottom:12px; color:#a3a5b1; }
+            QTabBar::tab:selected { background:#343640; color:white; border-bottom:2px solid #c2ff62; }
+            QSlider::groove:horizontal { height:6px; background:#343640; border-radius:3px; }
+            QSlider::sub-page:horizontal { background:#c2ff62; border-radius:3px; }
+            QSlider::handle:horizontal { background:#c2ff62; width:16px; margin:-5px 0; border-radius:8px; }
+            QCheckBox { spacing:8px; padding:6px 0; }
         """)
         self.refresh()
 
@@ -901,6 +852,14 @@ class SnapMark(QMainWindow):
         self.refresh()
         return line
 
+    def add_circle(self):
+        self.remember()
+        circle = self.new_line()
+        circle.update(kind="circle", name=f"Circle {circle['id']}")
+        self.canvas.mode = "select"
+        self.paint_button.setChecked(False)
+        self.refresh()
+
     def slider_value(self, key, value):
         if self.updating:
             return
@@ -911,13 +870,39 @@ class SnapMark(QMainWindow):
             line[key] = value
             self.refresh()
 
-    def add_circle(self):
-        self.remember()
-        circle = self.new_line()
-        circle.update(kind="circle", name=f"Circle {circle['id']}")
-        self.canvas.mode = "select"
-        self.paint_button.setChecked(False)
-        self.refresh()
+    def apply_wheel(self):
+        if self.updating:
+            return
+        color = self.wheel.color().name()
+        line = self.current()
+        if self.wheel_fill.isChecked() or self.canvas.mode == "paint" or line is None:
+            self.fill_color = color
+        elif not line["locked"]:
+            for item in self.lines:
+                if item["id"] in connected_lines(self.lines, line["id"]):
+                    item["color"] = color
+        # Keep the wheel's HSV selection even at brightness zero.
+        self.hex_color.setText(color.upper())
+        self.fill_button.setStyleSheet(f"background:{color}; border-radius:6px;")
+        self.canvas.update()
+
+    def set_brightness(self, value):
+        if self.updating:
+            return
+        if not self.brightness.isSliderDown():
+            self.remember()
+        self.wheel.value = value / 100
+        self.apply_wheel()
+
+    def apply_hex(self):
+        color = QColor(self.hex_color.text())
+        if color.isValid():
+            self.remember()
+            self.wheel.set_color(color)
+            self.brightness.blockSignals(True)
+            self.brightness.setValue(round(color.valueF() * 100))
+            self.brightness.blockSignals(False)
+            self.apply_wheel()
 
     def add_line(self):
         self.remember()
@@ -1030,29 +1015,13 @@ class SnapMark(QMainWindow):
             )
             self.refresh()
 
-    def apply_inline_color(self):
-        if self.updating:
-            return
-        color = self.color_wheel.color().name()
-        line = self.current()
-        if self.wheel_fill.isChecked() or self.canvas.mode == "paint" or line is None:
-            self.fill_color = color
-        elif not line["locked"]:
-            line["color"] = color
-        self.refresh()
-
-    def inline_brightness(self, value):
-        if not self.updating:
-            self.color_wheel.value = value / 100
-            self.apply_inline_color()
-
     def choose_line_color(self):
         line = self.current()
 
         if line is None or line["locked"]:
             return
 
-        color = choose_wheel_color(
+        color = QColorDialog.getColor(
             QColor(line["color"]), self, "Line color"
         )
 
@@ -1062,7 +1031,7 @@ class SnapMark(QMainWindow):
             self.refresh()
 
     def choose_fill_color(self):
-        color = choose_wheel_color(
+        color = QColorDialog.getColor(
             QColor(self.fill_color), self, "Fill color"
         )
 
@@ -1125,7 +1094,7 @@ class SnapMark(QMainWindow):
         self.canvas.update()
 
     def choose_background(self):
-        color = choose_wheel_color(
+        color = QColorDialog.getColor(
             QColor(self.background), self, "Background color"
         )
 
@@ -1135,11 +1104,11 @@ class SnapMark(QMainWindow):
             self.canvas.update()
 
     def clear_fills(self):
-        if self.fills or any(line.get("fill") for line in self.lines):
+        if self.fills or any(s.get("fill") for s in self.lines):
             self.remember()
             self.fills = {}
-            for line in self.lines:
-                line.pop("fill", None)
+            for s in self.lines:
+                s.pop("fill", None)
             self.refresh()
 
     def refresh(self):
@@ -1194,15 +1163,10 @@ class SnapMark(QMainWindow):
             self.palette.addItem(item)
 
         color = QColor(self.fill_color if self.wheel_fill.isChecked() or self.canvas.mode == "paint" or line is None else line["color"])
-        hue = color.hsvHueF()
-        if hue >= 0:
-            self.color_wheel.hue = hue
-        self.color_wheel.saturation = color.hsvSaturationF()
-        self.color_wheel.value = color.valueF()
+        self.wheel.set_color(color)
         self.brightness.setValue(round(color.valueF() * 100))
-        self.color_wheel.update()
-        self.fill_button.setText(color.name().upper())
-        self.fill_button.setStyleSheet(f"border-bottom: 4px solid {color.name()};")
+        self.hex_color.setText(color.name().upper())
+        self.fill_button.setStyleSheet(f"background:{color.name()}; border-radius:6px;")
 
         self.updating = False
         self.canvas.update()
@@ -1241,76 +1205,85 @@ class SnapMark(QMainWindow):
             )
 
     def project_data(self):
-        return {"format": "SnapMark", "version": 1, "lines": self.lines,
-                "fills": self.fills, "background": self.background,
-                "transparent": self.transparent, "fill_color": self.fill_color}
+        shapes = []
+        for line in self.lines:
+            shape = copy.deepcopy(line)
+            shape["size"] = shape.pop("length")
+            shape.setdefault("kind", "line")
+            shapes.append(shape)
+        return {"format": "SnapMark", "version": 1, "shapes": shapes, "fills": self.fills,
+                "background": self.background, "transparent": self.transparent, "palette": self.saved_colors}
 
     def load_project_data(self, data):
         if not isinstance(data, dict) or data.get("format") != "SnapMark" or data.get("version") != 1:
-            raise ValueError("This is not a supported SnapMark project.")
-        lines = copy.deepcopy(data["lines"])
-        if not isinstance(lines, list) or len(lines) > 5000:
-            raise ValueError("Invalid object list.")
+            raise ValueError("Choose a SnapMark project file.")
+        shapes = copy.deepcopy(data.get("shapes"))
+        if not isinstance(shapes, list) or len(shapes) > 500:
+            raise ValueError("Invalid shape list.")
         ids = set()
-        for line in lines:
-            if not isinstance(line, dict) or type(line.get("id")) is not int or line["id"] in ids:
-                raise ValueError("Invalid object ID.")
-            ids.add(line["id"])
-            if line.get("kind", "line") not in ("line", "circle") or not isinstance(line.get("name"), str):
-                raise ValueError("Invalid object.")
-            for key in ("x", "y", "length", "angle", "width"):
-                value = line.get(key)
-                if type(value) not in (int, float) or not math.isfinite(value) or abs(value) > 100000:
+        for shape in shapes:
+            if not isinstance(shape, dict) or type(shape.get("id")) is not int or shape["id"] <= 0 or shape["id"] in ids:
+                raise ValueError("Invalid shape ID.")
+            ids.add(shape["id"])
+            if shape.get("kind") not in ("line", "circle"):
+                raise ValueError("Invalid shape type.")
+            for key in ("x", "y", "size", "angle", "width"):
+                v = shape.get(key)
+                if type(v) not in (int, float) or not math.isfinite(v) or abs(v) > 100000:
                     raise ValueError("Invalid dimensions.")
-            if line["length"] <= 0 or line["width"] <= 0:
+            if shape["size"] <= 0 or shape["width"] <= 0:
                 raise ValueError("Dimensions must be positive.")
-            for key in ("hidden", "locked", "rounded"):
-                if type(line.get(key)) is not bool:
-                    raise ValueError("Invalid object setting.")
+            for key in ("rounded", "hidden", "locked"):
+                if type(shape.get(key)) is not bool:
+                    raise ValueError("Invalid shape setting.")
             for key in ("color", "fill"):
-                if key in line and (not isinstance(line[key], str) or not QColor(line[key]).isValid()):
+                if shape.get(key) is not None and (not isinstance(shape[key], str) or not QColor(shape[key]).isValid()):
                     raise ValueError("Invalid color.")
-        fills = data.get("fills", {})
+            if not isinstance(shape.get("color"), str):
+                raise ValueError("Missing outline color.")
+            shape["length"] = shape.pop("size")
+            shape["name"] = str(shape.get("name", f"{shape['kind'].title()} {shape['id']}"))[:80]
+        fills = data.get("fills")
         if not isinstance(fills, dict) or any(not isinstance(v, str) or not QColor(v).isValid() for v in fills.values()):
             raise ValueError("Invalid fills.")
-        for key in ("background", "fill_color"):
-            if not isinstance(data.get(key), str) or not QColor(data[key]).isValid():
-                raise ValueError("Invalid project color.")
-        if type(data.get("transparent")) is not bool:
-            raise ValueError("Invalid background setting.")
+        if not isinstance(data.get("background"), str) or not QColor(data["background"]).isValid() or type(data.get("transparent")) is not bool:
+            raise ValueError("Invalid background.")
         self.remember()
-        self.lines, self.fills = lines, copy.deepcopy(fills)
+        self.lines, self.fills = shapes, copy.deepcopy(fills)
         self.background, self.transparent = data["background"], data["transparent"]
-        self.fill_color = data["fill_color"]
         self.next_id = max(ids, default=0) + 1
-        self.selected = lines[-1]["id"] if lines else None
+        self.selected = shapes[-1]["id"] if shapes else None
         self.canvas.drag = None
         self.canvas.mode = "select"
         self.paint_button.setChecked(False)
+        if isinstance(data.get("palette"), list):
+            self.saved_colors = list(dict.fromkeys(self.saved_colors + [c for c in data["palette"] if isinstance(c, str) and QColor(c).isValid()]))[:32]
         self.refresh()
 
     def save_project(self):
-        filename, _ = QFileDialog.getSaveFileName(self, "Save Project", "SnapMark.snapmark", "SnapMark project (*.snapmark)")
+        filename, _ = QFileDialog.getSaveFileName(self, "Save project", "SnapMark.snapmark", "SnapMark project (*.snapmark)")
         if not filename:
             return
-        if not filename.lower().endswith(".snapmark"):
+        if not filename.endswith(".snapmark"):
             filename += ".snapmark"
         try:
-            target = Path(filename)
-            temporary = target.with_name(target.name + ".tmp")
+            path = Path(filename)
+            temporary = path.with_name(path.name + ".tmp")
             temporary.write_text(json.dumps(self.project_data(), indent=2), encoding="utf-8")
-            temporary.replace(target)
-            self.status.setText("Project saved. Use Open Project to edit it later.")
+            temporary.replace(path)
+            self.status.setText("Project saved. Open it later to keep editing.")
         except OSError as error:
             QMessageBox.warning(self, "Save failed", str(error))
 
     def open_project(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "Open Project", "", "SnapMark project (*.snapmark)")
+        filename, _ = QFileDialog.getOpenFileName(self, "Open project", "", "SnapMark project (*.snapmark *.json)")
         if not filename:
             return
-        if self.lines and QMessageBox.question(self, "Open Project", "Replace the current drawing? Save it first if you want to keep it.") != QMessageBox.StandardButton.Yes:
+        if self.lines and QMessageBox.question(self, "Open project", "Replace the current drawing? Save it first if you want to keep it.") != QMessageBox.StandardButton.Yes:
             return
         try:
+            if Path(filename).stat().st_size > 5_000_000:
+                raise ValueError("Project is too large.")
             self.load_project_data(json.loads(Path(filename).read_text(encoding="utf-8")))
             self.status.setText("Project opened.")
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -1324,7 +1297,7 @@ class SnapMark(QMainWindow):
         answer = QMessageBox.question(
             self,
             "Close SnapMark?",
-            "Close this drawing? Use Save Project to keep it editable, or Export PNG for an image.",
+            "Close this drawing? Use Save project to keep it editable or Export PNG for an image.",
             QMessageBox.StandardButton.Yes
             | QMessageBox.StandardButton.No,
         )
